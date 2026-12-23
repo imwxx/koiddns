@@ -1,0 +1,37 @@
+{
+	"admin/services/koiddns": {
+		"title": "KoidDNS",
+		"order": 60,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [ "luci-app-koiddns" ],
+			"uci": { "koiddns": true }
+		}
+	},
+	"admin/services/koiddns/overview": {
+		"title": "Overview",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "koiddns/overview"
+		}
+	},
+	"admin/services/koiddns/providers": {
+		"title": "Providers",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "koiddns/providers"
+		}
+	},
+	"admin/services/koiddns/domains": {
+		"title": "Domains",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "koiddns/domains"
+		}
+	}
+}

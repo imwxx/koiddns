@@ -1,0 +1,46 @@
+#!/bin/sh
+
+CONFIG=/etc/config/koiddns
+YAML=/etc/koiddns.yaml
+
+# Already UCI with provider/domain sections — nothing to do.
+if [ -f "$CONFIG" ] && grep -q '^config provider' "$CONFIG" 2>/dev/null; then
+	exit 0
+fi
+
+# Preserve legacy YAML aside for the operator.
+if [ -f "$CONFIG" ] && ! grep -q '^config ' "$CONFIG" 2>/dev/null; then
+	mv "$CONFIG" "${YAML}.migrated-from-config"
+fi
+
+if [ -f "$YAML" ] && [ ! -f "${YAML}.migrated-from-config" ]; then
+	cp "$YAML" "${YAML}.bak" 2>/dev/null || true
+fi
+
+# Install structured UCI defaults when missing or still the old enabled-only stub.
+if [ ! -f "$CONFIG" ] || ! grep -q '^config provider' "$CONFIG" 2>/dev/null; then
+	cat > "$CONFIG" <<'EOF'
+config main 'main'
+	option enabled '1'
+	option execution_cycle_minutes '5'
+
+config provider 'cfg_aliyun'
+	option name 'aliyun'
+	option vendor 'aliyun'
+	option access_key_id 'your_aliyun_access_key_id'
+	option access_key_secret 'your_aliyun_access_key_secret'
+
+config domain
+	option enabled '1'
+	option sub_domain 'www'
+	option primary_domain 'example.com'
+	option provider 'aliyun'
+	option record_type 'A'
+	option line 'default'
+	option value ''
+	option record_id ''
+	option priority '10'
+EOF
+fi
+
+exit 0

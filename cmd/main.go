@@ -15,11 +15,13 @@ import (
 	daemon "github.com/sevlyar/go-daemon"
 )
 
+const defaultConfigPath = "/etc/config/koiddns"
+
 func main() {
 	help := flag.Bool("help", false, "Show this help message and exit")
 	demo := flag.String("generate-config", "", "Generate a sample configuration file")
 	doValidate := flag.Bool("validate", false, "Validate config file and exit (use with --config)")
-	configFile := flag.String("config", "/etc/config/koiddns", "Specify the configuration file")
+	configFile := flag.String("config", defaultConfigPath, "Specify the configuration file")
 	daemonize := flag.Bool("daemon", false, "Run as a daemon")
 	pidFile := flag.String("pidfile", "/var/run/koiddns.pid", "PID file when running as daemon")
 	logFile := flag.String("logfile", "/var/log/koiddns.log", "Log file when running as daemon")
@@ -56,7 +58,7 @@ func main() {
 			PidFilePerm: 0644,
 			LogFileName: *logFile,
 			LogFilePerm: 0640,
-			WorkDir:     "./",
+			WorkDir:     "/",
 			Umask:       027,
 			Args:        []string{"[koiddns daemon]"},
 		}
@@ -74,11 +76,11 @@ func main() {
 		log.Print("Daemon started")
 	}
 
-	run(configFile)
+	run(*configFile)
 }
 
-func run(configFile *string) {
-	cfg, err := config.LoadConfig(*configFile)
+func run(configFile string) {
+	cfg, err := config.LoadConfig(configFile)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -98,34 +100,60 @@ func run(configFile *string) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	updateDNS(cfg)
+	var lastIP string
+	var lastSyncOK bool
+
+	doUpdate := func() {
+		ip, err := util.GetPublicIP()
+		if err != nil {
+			log.Printf("GetPublicIP failed: %v", err)
+			lastSyncOK = false
+			return
+		}
+
+		if lastSyncOK && lastIP != "" && ip == lastIP {
+			log.Printf("Public IP unchanged (%s), skip update cycle", ip)
+			return
+		}
+
+		ok := updateDNS(cfg, ip)
+		lastIP = ip
+		lastSyncOK = ok
+	}
+
+	doUpdate()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			updateDNS(cfg)
+			doUpdate()
 		}
 	}
 }
 
-func updateDNS(cfg *config.Config) {
-	ip, err := util.GetPublicIP()
-	if err != nil {
-		log.Printf("GetPublicIP failed: %v", err)
-		return
-	}
-
-	providerConfigs := make(map[string]config.ProviderConfig)
+// updateDNS syncs all domains. Returns true when every domain succeeded.
+func updateDNS(cfg *config.Config, ip string) bool {
+	providers := make(map[string]dns.Provider, len(cfg.Providers))
 	for _, p := range cfg.Providers {
-		providerConfigs[p.Name] = p
+		prov, err := dns.NewProvider(p)
+		if err != nil {
+			log.Printf("Init provider %q: %v", p.Name, err)
+			continue
+		}
+		providers[p.Name] = prov
 	}
 
+	ok := true
 	for _, domain := range cfg.Domains {
-		providerConfig, ok := providerConfigs[domain.Provider]
-		if !ok {
-			log.Printf("Skip domain %s.%s: unknown provider %q", domain.SubDomain, domain.PrimaryDomain, domain.Provider)
+		if !domain.IsEnabled() {
+			continue
+		}
+		prov, found := providers[domain.Provider]
+		if !found {
+			log.Printf("Skip domain %s.%s: unknown or failed provider %q", domain.SubDomain, domain.PrimaryDomain, domain.Provider)
+			ok = false
 			continue
 		}
 
@@ -134,18 +162,10 @@ func updateDNS(cfg *config.Config) {
 			recordValue = domain.Value
 		}
 
-		var err error
-		switch domain.Provider {
-		case "aliyun":
-			err = dns.UpdateAliyunDNS(providerConfig, domain.SubDomain, domain.PrimaryDomain, domain.RecordType, domain.RecordId, domain.Line, domain.Priority, recordValue)
-		case "tencent":
-			err = dns.UpdateTencentDNS(providerConfig, domain.SubDomain, domain.PrimaryDomain, domain.RecordType, domain.RecordId, domain.Line, domain.Priority, recordValue)
-		default:
-			log.Printf("Skip domain %s.%s: unsupported provider %q", domain.SubDomain, domain.PrimaryDomain, domain.Provider)
-			continue
-		}
-		if err != nil {
+		if err := dns.SyncRecord(prov, domain, recordValue); err != nil {
 			log.Printf("Update DNS %s.%s (%s): %v", domain.SubDomain, domain.PrimaryDomain, domain.Provider, err)
+			ok = false
 		}
 	}
+	return ok
 }

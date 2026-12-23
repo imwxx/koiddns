@@ -1,26 +1,26 @@
-main:
-  executionCycleMinutes: 5
-providers:
-- name: aliyun
-  accessKeyId: your_aliyun_access_key_id
-  accessKeySecret: your_aliyun_access_key_secret
-- name: tencent
-  secretId: your_tencent_secret_id
-  secretKey: your_tencent_secret_key
-domains:
-- subDomain: www
-  primaryDomain: example.com
-  value: ""
-  provider: aliyun
-  recordType: A
-  recordId: ""
-  line: default
-  priority: "10"
-- subDomain: mail
-  primaryDomain: anotherdomain.com
-  value: ""
-  provider: tencent
-  recordType: CNAME
-  recordId: ""
-  line: unicom
-  priority: "20"
+config main 'main'
+	option enabled '1'
+	option execution_cycle_minutes '5'
+
+config provider 'cfg_aliyun'
+	option name 'aliyun'
+	option vendor 'aliyun'
+	option access_key_id 'your_aliyun_access_key_id'
+	option access_key_secret 'your_aliyun_access_key_secret'
+
+config provider 'cfg_tencent'
+	option name 'tencent'
+	option vendor 'tencent'
+	option secret_id 'your_tencent_secret_id'
+	option secret_key 'your_tencent_secret_key'
+
+config domain
+	option enabled '1'
+	option sub_domain 'www'
+	option primary_domain 'example.com'
+	option provider 'aliyun'
+	option record_type 'A'
+	option line 'default'
+	option value ''
+	option record_id ''
+	option priority '10'

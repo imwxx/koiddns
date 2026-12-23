@@ -1,0 +1,25 @@
+{
+	"luci-app-koiddns": {
+		"description": "Grant access to KoidDNS configuration and service control",
+		"read": {
+			"ubus": {
+				"service": [ "list" ],
+				"rc": [ "init" ]
+			},
+			"uci": [ "koiddns" ],
+			"file": {
+				"/usr/bin/koiddns": [ "exec" ]
+			}
+		},
+		"write": {
+			"uci": [ "koiddns" ],
+			"file": {
+				"/usr/bin/koiddns": [ "exec" ],
+				"/usr/bin/koiddns *": [ "exec" ]
+			},
+			"ubus": {
+				"rc": [ "init" ]
+			}
+		}
+	}
+}

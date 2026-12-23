@@ -4,7 +4,7 @@ import (
 	"sync"
 )
 
-// RecordCache 按 vendor、子域名、主域名、记录类型缓存 DNS 记录信息。
+// RecordCache 按 vendor、子域名、主域名、记录类型、线路缓存 DNS 记录信息。
 type RecordCache struct {
 	sync.RWMutex
 	cache map[string]*RecordCacheItem
@@ -45,6 +45,6 @@ func ClearCache() {
 	recordCache.cache = make(map[string]*RecordCacheItem)
 }
 
-func generateCacheKey(vendor, subDomain, primaryDomain, recordType string) string {
-	return vendor + ":" + subDomain + ":" + primaryDomain + ":" + recordType
+func generateCacheKey(vendor, subDomain, primaryDomain, recordType, line string) string {
+	return vendor + ":" + subDomain + ":" + primaryDomain + ":" + recordType + ":" + line
 }

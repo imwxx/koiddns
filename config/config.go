@@ -1,19 +1,32 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v2"
 )
 
 type ProviderConfig struct {
-	Name            string `yaml:"name"`
+	// Name is the unique id referenced by domains (UCI section name, or YAML name).
+	Name string `yaml:"name"`
+	// Vendor is aliyun|tencent. Empty means Name is the vendor (YAML compatibility).
+	Vendor          string `yaml:"vendor,omitempty"`
 	AccessKeyId     string `yaml:"accessKeyId,omitempty"`
 	AccessKeySecret string `yaml:"accessKeySecret,omitempty"`
 	SecretId        string `yaml:"secretId,omitempty"`
 	SecretKey       string `yaml:"secretKey,omitempty"`
+}
+
+// VendorName returns the cloud vendor key used by the DNS client.
+func (p ProviderConfig) VendorName() string {
+	if p.Vendor != "" {
+		return p.Vendor
+	}
+	return p.Name
 }
 
 type DomainConfig struct {
@@ -25,6 +38,12 @@ type DomainConfig struct {
 	RecordId      string `yaml:"recordId"`
 	Line          string `yaml:"line"`
 	Priority      string `yaml:"priority"`
+	// Enabled is nil/true when omitted (YAML backward compatible).
+	Enabled *bool `yaml:"enabled,omitempty"`
+}
+
+func (d DomainConfig) IsEnabled() bool {
+	return d.Enabled == nil || *d.Enabled
 }
 
 type MainConfig struct {
@@ -43,15 +62,31 @@ func LoadConfig(file string) (*Config, error) {
 		return nil, err
 	}
 
-	var cfg Config
-	err = yaml.Unmarshal(data, &cfg)
+	var cfg *Config
+	if looksLikeUCI(data) {
+		cfg, err = ParseUCI(data)
+	} else {
+		cfg = &Config{}
+		err = yaml.Unmarshal(data, cfg)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err := Validate(&cfg); err != nil {
+	if err := Validate(cfg); err != nil {
 		return nil, err
 	}
-	return &cfg, nil
+	return cfg, nil
+}
+
+func looksLikeUCI(data []byte) bool {
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		trimmed := strings.TrimSpace(string(line))
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		return strings.HasPrefix(trimmed, "config ")
+	}
+	return false
 }
 
 // Validate 校验配置合法性。
@@ -59,17 +94,39 @@ func Validate(cfg *Config) error {
 	if cfg.Main.ExecutionCycleMinutes <= 0 {
 		return errors.New("main.executionCycleMinutes must be positive")
 	}
-	if len(cfg.Domains) == 0 {
-		return errors.New("domains cannot be empty")
+	enabledDomains := 0
+	for _, d := range cfg.Domains {
+		if d.IsEnabled() {
+			enabledDomains++
+		}
+	}
+	if enabledDomains == 0 {
+		return errors.New("domains cannot be empty (need at least one enabled domain)")
 	}
 	providerNames := make(map[string]bool)
-	for _, p := range cfg.Providers {
+	for i, p := range cfg.Providers {
 		if p.Name == "" {
-			return errors.New("provider name cannot be empty")
+			return fmt.Errorf("providers[%d]: name cannot be empty", i)
+		}
+		vendor := p.VendorName()
+		switch vendor {
+		case "aliyun":
+			if p.AccessKeyId == "" || p.AccessKeySecret == "" {
+				return fmt.Errorf("providers[%d]: aliyun requires accessKeyId and accessKeySecret", i)
+			}
+		case "tencent":
+			if p.SecretId == "" || p.SecretKey == "" {
+				return fmt.Errorf("providers[%d]: tencent requires secretId and secretKey", i)
+			}
+		default:
+			return fmt.Errorf("providers[%d]: unsupported vendor %q", i, vendor)
 		}
 		providerNames[p.Name] = true
 	}
 	for i, d := range cfg.Domains {
+		if !d.IsEnabled() {
+			continue
+		}
 		if d.SubDomain == "" {
 			return fmt.Errorf("domains[%d]: subDomain is required", i)
 		}
@@ -78,6 +135,9 @@ func Validate(cfg *Config) error {
 		}
 		if d.RecordType == "" {
 			return fmt.Errorf("domains[%d]: recordType is required", i)
+		}
+		if d.Line == "" {
+			return fmt.Errorf("domains[%d]: line is required", i)
 		}
 		if d.Provider == "" {
 			return fmt.Errorf("domains[%d]: provider is required", i)
@@ -98,7 +158,6 @@ type Line struct {
 func LoadProviderLines() map[string][]Line {
 	data := map[string][]Line{}
 
-	var aliyun []Line
 	ali := map[string]string{
 		"default":  "默认",
 		"telecom":  "中国电信",
@@ -112,16 +171,11 @@ func LoadProviderLines() map[string][]Line {
 		"search":   "搜索引擎",
 		"internal": "中国地区",
 	}
+	var aliyun []Line
 	for k, v := range ali {
-		t := Line{
-			Id:          k,
-			Value:       k,
-			Description: v,
-		}
-		aliyun = append(aliyun, t)
+		aliyun = append(aliyun, Line{Id: k, Value: k, Description: v})
 	}
 
-	var tencent []Line
 	tens := map[string]string{
 		"default":  "默认",
 		"telecom":  "电信",
@@ -135,17 +189,11 @@ func LoadProviderLines() map[string][]Line {
 		"search":   "搜索引擎",
 		"internal": "中国",
 	}
-
+	var tencent []Line
 	for k, v := range tens {
-		t := Line{
-			Id:          k,
-			Value:       k,
-			Description: v,
-		}
-		tencent = append(tencent, t)
+		tencent = append(tencent, Line{Id: k, Value: k, Description: v})
 	}
 	data["aliyun"] = aliyun
 	data["tencent"] = tencent
-
 	return data
 }

@@ -2,7 +2,6 @@ package dns
 
 import (
 	"fmt"
-	"log"
 	"strconv"
 
 	"github.com/imwxx/koiddns/config"
@@ -11,85 +10,63 @@ import (
 	dnspod "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/dnspod/v20210323"
 )
 
-func UpdateTencentDNS(c config.ProviderConfig, subDomain, primaryDomain, recordType, recordId, line, priority, ip string) error {
+type tencentProvider struct {
+	client *dnspod.Client
+}
+
+func newTencentProvider(c config.ProviderConfig) (Provider, error) {
 	credential := common.NewCredential(c.SecretId, c.SecretKey)
 	cpf := profile.NewClientProfile()
 	cpf.HttpProfile.Endpoint = "dnspod.tencentcloudapi.com"
 	client, err := dnspod.NewClient(credential, "", cpf)
 	if err != nil {
-		return fmt.Errorf("create tencent dnspod client: %w", err)
+		return nil, fmt.Errorf("create tencent dnspod client: %w", err)
 	}
-
-	cacheKey := generateCacheKey("tencent", subDomain, primaryDomain, recordType)
-	cachedRecord, _ := GetRecord(cacheKey)
-
-	var existingValue string
-	if cachedRecord != nil {
-		recordId = cachedRecord.RecordId
-		existingValue = cachedRecord.RecordValue
-	}
-
-	if recordId == "" {
-		recordId, err = getTencentRecordId(client, subDomain, primaryDomain, recordType, line)
-		if err != nil {
-			return err
-		}
-		if recordId != "" {
-			SetRecord(cacheKey, recordId, ip)
-		}
-	}
-
-	if recordId == "" {
-		resp, err := addTencentRecord(client, subDomain, primaryDomain, recordType, line, priority, ip)
-		if err != nil {
-			return err
-		}
-		recordId = strconv.FormatUint(*resp.Response.RecordId, 10)
-		SetRecord(cacheKey, recordId, ip)
-		return nil
-	}
-
-	if existingValue != ip {
-		if err := updateTencentRecord(client, recordId, subDomain, primaryDomain, recordType, line, priority, ip); err != nil {
-			return err
-		}
-		log.Printf("Updated Tencent DNS record %s.%s (%s) to %s", subDomain, primaryDomain, recordType, ip)
-	}
-	SetRecord(cacheKey, recordId, ip)
-	return nil
+	return &tencentProvider{client: client}, nil
 }
 
-func getTencentRecordId(client *dnspod.Client, subDomain, primaryDomain, recordType, line string) (string, error) {
+func (p *tencentProvider) Name() string { return "tencent" }
+
+func (p *tencentProvider) FindRecord(subDomain, primaryDomain, recordType, line string) (*RemoteRecord, error) {
 	request := dnspod.NewDescribeRecordListRequest()
 	request.Domain = common.StringPtr(primaryDomain)
+	request.Subdomain = common.StringPtr(subDomain)
 	request.RecordType = common.StringPtr(recordType)
 	request.RecordLine = common.StringPtr(line)
 
-	response, err := client.DescribeRecordList(request)
+	response, err := p.client.DescribeRecordList(request)
 	if err != nil {
-		return "", fmt.Errorf("describe record list: %w", err)
+		return nil, fmt.Errorf("describe record list: %w", err)
 	}
 
 	for _, record := range response.Response.RecordList {
 		if record.Name != nil && *record.Name == subDomain && record.RecordId != nil {
-			return strconv.FormatUint(*record.RecordId, 10), nil
+			val := ""
+			if record.Value != nil {
+				val = *record.Value
+			}
+			return &RemoteRecord{
+				RecordId: strconv.FormatUint(*record.RecordId, 10),
+				Value:    val,
+			}, nil
 		}
 	}
-	return "", nil
+	return nil, nil
 }
 
-func updateTencentRecord(client *dnspod.Client, recordId, subDomain, primaryDomain, recordType, line, priority, ip string) error {
-	recordIdUint64, err := strconv.ParseUint(recordId, 10, 64)
+func (p *tencentProvider) UpdateRecord(recordID, subDomain, primaryDomain, recordType, line, priority, value string) error {
+	recordIdUint64, err := strconv.ParseUint(recordID, 10, 64)
 	if err != nil {
-		return fmt.Errorf("invalid recordId %q: %w", recordId, err)
+		return fmt.Errorf("invalid recordId %q: %w", recordID, err)
 	}
 
-	request := &dnspod.ModifyRecordRequest{}
+	request := dnspod.NewModifyRecordRequest()
 	request.RecordId = common.Uint64Ptr(recordIdUint64)
 	request.Domain = common.StringPtr(primaryDomain)
+	request.SubDomain = common.StringPtr(subDomain)
 	request.RecordType = common.StringPtr(recordType)
 	request.RecordLine = common.StringPtr(line)
-	request.Value = common.StringPtr(ip)
+	request.Value = common.StringPtr(value)
 	if priority != "" {
 		prio, err := strconv.ParseUint(priority, 10, 64)
 		if err != nil {
@@ -98,32 +75,34 @@ func updateTencentRecord(client *dnspod.Client, recordId, subDomain, primaryDoma
 		request.Weight = common.Uint64Ptr(prio)
 	}
 
-	_, err = client.ModifyRecord(request)
+	_, err = p.client.ModifyRecord(request)
 	if err != nil {
 		return fmt.Errorf("modify record: %w", err)
 	}
 	return nil
 }
 
-func addTencentRecord(client *dnspod.Client, subDomain, primaryDomain, recordType, line, priority, ip string) (*dnspod.CreateRecordResponse, error) {
-	request := &dnspod.CreateRecordRequest{}
+func (p *tencentProvider) AddRecord(subDomain, primaryDomain, recordType, line, priority, value string) (string, error) {
+	request := dnspod.NewCreateRecordRequest()
 	request.SubDomain = common.StringPtr(subDomain)
 	request.Domain = common.StringPtr(primaryDomain)
 	request.RecordType = common.StringPtr(recordType)
 	request.RecordLine = common.StringPtr(line)
-	request.Value = common.StringPtr(ip)
+	request.Value = common.StringPtr(value)
 	if priority != "" {
 		prio, err := strconv.ParseUint(priority, 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("invalid priority %q: %w", priority, err)
+			return "", fmt.Errorf("invalid priority %q: %w", priority, err)
 		}
 		request.Weight = common.Uint64Ptr(prio)
 	}
 
-	resp, err := client.CreateRecord(request)
+	resp, err := p.client.CreateRecord(request)
 	if err != nil {
-		return nil, fmt.Errorf("create record: %w", err)
+		return "", fmt.Errorf("create record: %w", err)
 	}
-	log.Printf("Added Tencent DNS record %s.%s (%s) value %s", subDomain, primaryDomain, recordType, ip)
-	return resp, nil
+	if resp.Response == nil || resp.Response.RecordId == nil {
+		return "", fmt.Errorf("create record: empty record id in response")
+	}
+	return strconv.FormatUint(*resp.Response.RecordId, 10), nil
 }
